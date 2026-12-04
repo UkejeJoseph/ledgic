@@ -1,0 +1,34 @@
+# Backend blueprint. Secrets are entered in Render, never committed.
+services:
+- type: web
+  name: joseph-ledgic-core
+  repo: https://github.com/UkejeJoseph/ledgic
+  runtime: docker
+  plan: free
+  branch: main
+  region: oregon
+  autoDeployTrigger: 'off'
+  dockerfilePath: ./services/core/Dockerfile
+  dockerContext: .
+  healthCheckPath: /health
+  envVars:
+  - key: CORS_ORIGINS
+    value: https://joseph-ledgic.vercel.app
+  - key: LLM_MODE
+    value: fixture
+  - key: WORKER_ENABLED
+    value: 'true'
+  - key: REPLAY_ENABLED
+    value: 'false'
+  - key: LLM_DAILY_CAP_USD
+    value: '0.50'
+  - key: DATABASE_URL
+    sync: false
+  - key: SUPABASE_URL
+    sync: false
+  - key: SUPABASE_SERVICE_ROLE_KEY
+    sync: false
+  - key: SUPABASE_JWT_SECRET
+    sync: false
+  - key: CORE_HMAC_SECRET
+    sync: false
