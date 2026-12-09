@@ -1,4 +1,4 @@
-> **Source:** This copy was imported from [alihdrndm/ledgic](https://github.com/alihdrndm/ledgic). Original authorship and licence are retained; see [UPSTREAM.md](UPSTREAM.md).
+> **Source:** This repository includes code from [alihdrndm/ledgic](https://github.com/alihdrndm/ledgic). Original authorship and licence are retained; see [UPSTREAM.md](UPSTREAM.md).
 
 <p align="center">
   <img src="docs/media/ledgic-banner.png" alt="Ledgic: open-source accounts payable automation" width="100%">
