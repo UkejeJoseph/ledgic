@@ -33,14 +33,16 @@ async def health(request: Request) -> Any:
         db = False
     w = getattr(request.app.state, "worker", None)
     settings = request.app.state.settings
+    request_driven = request.app.state.request_driven_worker
     worker = {
         "enabled": settings.worker_enabled,
+        "request_driven": request_driven,
         "alive": bool(w and w.alive),
         "last_tick_at": w.last_tick_at.isoformat() if w and w.last_tick_at else None,
         "steps": w.steps if w else 0,
     }
     sched = getattr(request.app.state, "scheduler", None)
-    status = "ok" if db and (w is None or w.alive or not settings.worker_enabled) else "degraded"
+    status = "ok" if db and (w is None or w.alive or request_driven or not settings.worker_enabled) else "degraded"
     return ok(
         {
             "status": status,

@@ -16,11 +16,15 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any, Protocol
+
+import httpx
 
 from app.config import Settings, get_settings
 
@@ -44,6 +48,9 @@ PRICE_TABLE: dict[str, dict[str, Decimal]] = {
 _FALLBACK_PRICE = PRICE_TABLE["gpt-4.1"]
 _MILLION = Decimal(1_000_000)
 _MICRO = Decimal("0.000001")
+FREE_CHAT_MODEL = "@cf/openai/gpt-oss-20b"
+FREE_EMBED_MODEL = "@cf/google/embeddinggemma-2"
+FREE_VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 
 
 class BudgetExceeded(Exception):
@@ -168,6 +175,7 @@ class Meter:
     client: AsyncOpenAI = field(repr=False)
     reservation_id: str | None = None
     usage: TokenUsage = field(default_factory=TokenUsage)
+    free_only: bool = False
 
     def add(self, usage: TokenUsage) -> None:
         self.usage += usage
@@ -186,6 +194,8 @@ class Meter:
 
     @property
     def cost_usd(self) -> Decimal:
+        if self.free_only:
+            return Decimal(0)
         return cost_usd(self.model, self.usage)
 
 
@@ -200,23 +210,39 @@ class LlmGateway:
 
     @property
     def chat_model(self) -> str:
-        return self.settings.llm_model
+        return FREE_CHAT_MODEL if self.settings.free_only else self.settings.llm_model
 
     @property
     def embed_model(self) -> str:
-        return self.settings.embed_model
+        return FREE_EMBED_MODEL if self.settings.free_only else self.settings.embed_model
 
     def can_call(self, api_key: str | None = None) -> bool:
+        if self.settings.free_only:
+            return self.mode == "live" and bool(
+                re.fullmatch(r"[a-fA-F0-9]{32}", self.settings.cloudflare_account_id.strip())
+                and self.settings.cloudflare_api_token.strip()
+            )
         return self.mode == "live" and bool(api_key or self.settings.openai_api_key)
 
     def client(self, api_key: str | None = None) -> AsyncOpenAI:
         """A fresh client per call (BYOK keys never outlive the request). Fixture mode refuses."""
         if self.mode != "live":
             raise LlmUnavailable("LLM_MODE=fixture: network calls are disabled")
+        from openai import AsyncOpenAI
+
+        if self.settings.free_only:
+            if not self.can_call():
+                raise LlmUnavailable("Cloudflare free inference credentials are missing")
+            account = self.settings.cloudflare_account_id.strip()
+            return AsyncOpenAI(
+                api_key=self.settings.cloudflare_api_token.strip(),
+                base_url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1",
+                max_retries=0,
+                timeout=35.0,
+            )
         key = api_key or self.settings.openai_api_key
         if not key:
             raise LlmUnavailable("no OpenAI API key configured")
-        from openai import AsyncOpenAI
 
         return AsyncOpenAI(api_key=key, max_retries=1, timeout=90.0)
 
@@ -234,15 +260,18 @@ class LlmGateway:
     ) -> AsyncIterator[Meter]:
         """Reserve budget, yield a Meter (with a client), then settle and write the ledger row."""
         model = model or self.chat_model
+        free = self.settings.free_only
+        if free and model not in {FREE_CHAT_MODEL, FREE_EMBED_MODEL, FREE_VISION_MODEL}:
+            raise LlmUnavailable("Requested model is outside the free deployment allowlist")
         client = self.client(api_key)  # raises LlmUnavailable before any reservation
-        billing = "byok" if api_key else "owner"
-        est = estimate_usd(model, est_input_tokens, max_output_tokens)
+        billing = "free" if free else ("byok" if api_key else "owner")
+        est = Decimal(0) if free else estimate_usd(model, est_input_tokens, max_output_tokens)
         reservation: str | None = None
         if billing == "owner":
             reservation = await self.store.reserve(est, self.settings.llm_daily_cap_usd)
             if reservation is None:
                 raise BudgetExceeded(f"daily LLM budget of ${self.settings.llm_daily_cap_usd} reached")
-        meter = Meter(purpose, model, billing, est, client, reservation)
+        meter = Meter(purpose, model, billing, est, client, reservation, free_only=free)
         failed = False
         try:
             yield meter
@@ -297,11 +326,39 @@ class LlmGateway:
             api_key=api_key,
             run_id=run_id,
         ) as m:
-            resp = await m.client.embeddings.create(
-                model=self.embed_model, input=list(texts), dimensions=self.settings.embed_dims
-            )
-            m.add(TokenUsage(input_tokens=resp.usage.prompt_tokens, requests=1))
-        return [list(d.embedding) for d in resp.data]
+            if self.settings.free_only:
+                vectors, input_tokens = await self._free_embeddings(texts)
+            else:
+                resp = await m.client.embeddings.create(
+                    model=self.embed_model, input=list(texts), dimensions=self.settings.embed_dims
+                )
+                vectors = [list(d.embedding) for d in resp.data]
+                input_tokens = resp.usage.prompt_tokens
+            m.add(TokenUsage(input_tokens=input_tokens, requests=1))
+        if len(vectors) != len(texts) or any(
+            len(vector) != self.settings.embed_dims or not all(map(math.isfinite, vector))
+            for vector in vectors
+        ):
+            raise LlmUnavailable("Provider returned invalid embeddings")
+        return vectors
+
+    async def _free_embeddings(self, texts: Sequence[str]) -> tuple[list[list[float]], int]:
+        account = self.settings.cloudflare_account_id.strip()
+        url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{FREE_EMBED_MODEL}"
+        try:
+            async with httpx.AsyncClient(timeout=30) as http:
+                response = await http.post(url, headers={
+                    "Authorization": f"Bearer {self.settings.cloudflare_api_token.strip()}",
+                }, json={"input": list(texts), "dimensions": self.settings.embed_dims, "encoding_format": "float"})
+                response.raise_for_status()
+                payload = response.json()
+            result = payload.get("result", payload)
+            data = sorted(result["data"], key=lambda item: item["index"])
+            if [item["index"] for item in data] != list(range(len(texts))):
+                raise ValueError("Unexpected embedding indices")
+            return [item["embedding"] for item in data], int(result["usage"]["prompt_tokens"])
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError) as exc:
+            raise LlmUnavailable("Cloudflare embeddings unavailable") from exc
 
 
 async def budget_remaining() -> Decimal | None:

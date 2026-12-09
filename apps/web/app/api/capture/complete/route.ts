@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
       headers: { ...baseHeaders, ...headers },
       body: raw,
       cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(75_000),
     });
   }
 

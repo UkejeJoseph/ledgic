@@ -20,7 +20,9 @@ set_tracing_disabled(True)
 def run_config(meter: Meter, *, max_tokens: int, temperature: float = 0.0, workflow: str) -> RunConfig:
     return RunConfig(
         model=OpenAIResponsesModel(model=meter.model, openai_client=meter.client),
-        model_settings=ModelSettings(temperature=temperature, max_tokens=max_tokens, store=False),
+        model_settings=ModelSettings(
+            temperature=None if meter.free_only else temperature, max_tokens=max_tokens, store=False
+        ),
         tracing_disabled=True,
         workflow_name=workflow,
     )

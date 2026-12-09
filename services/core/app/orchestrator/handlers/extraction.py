@@ -72,6 +72,7 @@ async def _live(
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Live extraction for uploads. Returns (None, meta) when the budget/key does not allow a call."""
     from app.ai import ExtractionUnavailable, extract_document
+    from app.ai.gateway import FREE_VISION_MODEL
     from app.repo.storage import download_object
 
     try:
@@ -90,8 +91,9 @@ async def _live(
         "prompt_version": out.prompt_version,
         "cost_usd": out.cost_usd,
         "mode": out.mode,
+        "requires_review": out.model == FREE_VISION_MODEL,
         "fallback_reason": out.fallback_reason,
-        "billing": "byok" if ctx.byok_key else "owner",
+        "billing": "free" if out.model == FREE_VISION_MODEL else ("byok" if ctx.byok_key else "owner"),
     }
     if out.mode != "live":
         return None, meta
@@ -171,7 +173,10 @@ async def handle(ctx: StageContext, run: RunRow) -> Transition:
         floor=pol["field_floor"],
     )
     lines = data.get("lines") or []
-    passed = gate.passes and complete and bool(lines) and not budget_blocked and total is not None
+    passed = (
+        gate.passes and complete and bool(lines) and not budget_blocked
+        and total is not None and not info.get("requires_review")
+    )
 
     # bank details are never stored in clear: fingerprint + last 4 only
     routing, account = _fv(data, "bank_routing")["value"], _fv(data, "bank_account")["value"]
@@ -311,6 +316,8 @@ async def handle(ctx: StageContext, run: RunRow) -> Transition:
         ctx_patch["review_reason"] = BUDGET_REASON
         summary = "Extraction skipped — AI budget reached"
         sub = "fields to be entered manually"
+    elif info.get("requires_review"):
+        sub = "Review the extracted values before continuing"
     elif flagged:
         sub = (
             f"{plural(len(flagged), 'field')} below the {fmt_conf(pol['field_floor'])} floor — sent to review"

@@ -583,13 +583,18 @@ async def stream_ask(
     question = question.strip()[:MAX_QUESTION_CHARS]
     context = scoped_context(question, context)
     yield {"event": "status", "data": {"step": "retrieving"}}
+    gw = gateway or get_gateway()
+    if gw.settings.free_only:
+        answer = await ask(org_id, question, context, api_key, gateway=gw)
+        async for event in _emit_answer(answer):
+            yield event
+        return
     if cache_readable(question, context):
         hit = await cache_get(org_id, question)
         if hit is not None:
             async for ev in _emit_answer(hit):
                 yield ev
             return
-    gw = gateway or get_gateway()
     if not gw.can_call(api_key):
         ans = await answer_retrieval_only(
             org_id, question, context, "fixture" if gw.mode != "live" else "no_key"

@@ -98,17 +98,20 @@ async def notify_run(conn: AsyncConnection, run_id: str) -> None:
     await conn.execute("select pg_notify(%s, %s)", (NOTIFY_CHANNEL, run_id))
 
 
-async def claim_next(conn: AsyncConnection, owner: str, lease_seconds: int = 60) -> dict[str, Any] | None:
+async def claim_next(
+    conn: AsyncConnection, owner: str, lease_seconds: int = 60, *, run_id: str | None = None
+) -> dict[str, Any] | None:
     """Claim one runnable run (running, due, lease free). The row lock is held until the txn ends."""
     return await one(
         conn,
         "update pipeline_runs r set lease_owner = %s, lease_until = now() + make_interval(secs => %s) "
         "where r.id = (select id from pipeline_runs "
         "  where status = 'running' and next_attempt_at <= now() "
+        "    and (%s::uuid is null or id = %s::uuid) "
         "    and (lease_until is null or lease_until < now()) "
         "  order by next_attempt_at limit 1 for update skip locked) "
         "returning r.*",
-        (owner, lease_seconds),
+        (owner, lease_seconds, run_id, run_id),
     )
 
 

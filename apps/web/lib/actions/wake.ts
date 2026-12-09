@@ -10,7 +10,7 @@ export async function wakeRunInternal(runId: string): Promise<boolean> {
   const res = await coreJson<{ run_id: string; status: string; queued: boolean }>(`/v1/runs/${runId}/wake`, {
     method: "POST",
     body: {},
-    timeoutMs: 4000,
+    timeoutMs: 75_000,
   });
   return res.ok;
 }

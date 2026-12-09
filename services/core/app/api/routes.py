@@ -105,6 +105,16 @@ async def _over_limit(key: str, limit: int, window_seconds: int) -> bool:
         )
 
 
+async def _advance_run(request: Request, run_id: str) -> None:
+    worker = request.app.state.worker
+    if worker is None:
+        return
+    if request.app.state.request_driven_worker:
+        await worker.run_until_blocked(run_id)
+    else:
+        worker.wake()
+
+
 @router.post("/documents/ingest", status_code=201)
 async def ingest(body: IngestBody, request: Request, p: Principal = Depends(user_or_service)) -> Any:
     await require_role(p, body.org_id, "ap_clerk")
@@ -193,9 +203,7 @@ async def ingest(body: IngestBody, request: Request, p: Principal = Depends(user
         )
     if (k := byok(request)) is not None:
         _remember_key(request, str(run["id"]), k)
-    worker = getattr(request.app.state, "worker", None)
-    if worker is not None:
-        worker.wake()
+    await _advance_run(request, str(run["id"]))
     return ok(
         {
             "document_id": str(doc["id"]),
@@ -246,9 +254,7 @@ async def wake(run_id: str, request: Request, p: Principal = Depends(user_or_ser
     run = await _run_for(p, run_id)
     async with connection() as conn:
         await runs_repo.notify_run(conn, run_id)
-    worker = getattr(request.app.state, "worker", None)
-    if worker is not None:
-        worker.wake()
+    await _advance_run(request, run_id)
     return ok({"run_id": run_id, "status": run["status"], "queued": run["status"] == "running"}, 202)
 
 

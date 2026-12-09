@@ -101,7 +101,7 @@ class Worker:
                     pass
                 self._wake.clear()
 
-    async def tick_once(self) -> bool:
+    async def tick_once(self, *, only_run_id: str | None = None) -> bool:
         """Claim and step one run. Returns False when nothing was runnable."""
         clock = Clock()
         callbacks: list[Any] = []
@@ -110,7 +110,7 @@ class Worker:
         async with connection() as conn:
             try:
                 async with conn.transaction():
-                    row = await runs_repo.claim_next(conn, self.owner, self.lease_seconds)
+                    row = await runs_repo.claim_next(conn, self.owner, self.lease_seconds, run_id=only_run_id)
                     if row is None:
                         return False
                     run_id = str(row["id"])
@@ -127,3 +127,13 @@ class Worker:
         self.steps += 1
         await run_after_commit(callbacks)
         return True
+
+    async def run_until_blocked(self, run_id: str) -> None:
+        """Advance a single authorized run without relying on process lifetime."""
+        try:
+            async with asyncio.timeout(65):
+                for _ in range(12):
+                    if not await self.tick_once(only_run_id=run_id):
+                        return
+        except TimeoutError:
+            log.info("Request processing time exhausted for run %s", run_id)

@@ -2,16 +2,35 @@
 
 import { useActionState } from "react";
 import { Button } from "@/components/ui";
-import { openDemo, sendSignInLink, type LoginState } from "@/app/login/actions";
+import { openDemo, sendSignInLink, signInWithPassword, type LoginState } from "@/app/login/actions";
 import styles from "./login.module.css";
 
 const idle: LoginState = { status: "idle" };
 
 export function SignInForm({ next }: { next: string }) {
+  const [state, action, pending] = useActionState(signInWithPassword, idle);
+  return (
+    <form action={action} className={styles.block}>
+      <h1 className={`section-label ${styles.blockLabel}`}>Sign in</h1>
+      <input type="hidden" name="next" value={next} />
+      <label htmlFor="password-login-email" className="field-label">Email</label>
+      <input id="password-login-email" name="email" type="email" autoComplete="email"
+        maxLength={254} className={`input ${styles.input}`} required />
+      <label htmlFor="login-password" className="field-label">Password</label>
+      <input id="login-password" name="password" type="password" autoComplete="current-password"
+        maxLength={1024} className={`input ${styles.input}`} required />
+      <Button type="submit" variant="ink" loading={pending} className={styles.tall} block>
+        Sign in
+      </Button>
+      {state.message && <p role="alert" className={styles.error}>{state.message}</p>}
+    </form>
+  );
+}
+
+export function SignInLinkForm({ next }: { next: string }) {
   const [state, action, pending] = useActionState(sendSignInLink, idle);
   return (
     <form action={action} className={styles.block} noValidate>
-      <h1 className={`section-label ${styles.blockLabel}`}>Sign in</h1>
       <input type="hidden" name="next" value={next} />
       <label htmlFor="login-email" className="field-label">
         Email

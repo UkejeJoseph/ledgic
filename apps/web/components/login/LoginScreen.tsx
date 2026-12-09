@@ -1,5 +1,5 @@
 import { Wordmark } from "./Wordmark";
-import { DemoAccess, SignInForm } from "./LoginForms";
+import { DemoAccess, SignInForm, SignInLinkForm } from "./LoginForms";
 import styles from "./login.module.css";
 
 export interface LoginScreenProps {
@@ -34,6 +34,10 @@ export function LoginScreen({ next, error, signedInAs, repoUrl }: LoginScreenPro
           ) : null}
 
           <SignInForm next={next} />
+          <details>
+            <summary className={styles.inkLink}>Sign in with an email link</summary>
+            <SignInLinkForm next={next} />
+          </details>
 
           <hr className={styles.rule} />
 

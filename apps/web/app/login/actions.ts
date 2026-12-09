@@ -14,6 +14,32 @@ export interface LoginState {
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+export async function signInWithPassword(_prev: LoginState, formData: FormData): Promise<LoginState> {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const password = String(formData.get("password") ?? "");
+  const next = safeNext(String(formData.get("next") ?? ""));
+  if (email.length > 254 || !EMAIL.test(email) || !password || password.length > 1024) {
+    return { status: "error", message: "Enter your email address and password." };
+  }
+
+  const ip = await clientIp();
+  if (await isRateLimited({ key: `login:password:ip:${ip}`, limit: 15, windowSeconds: 900 })) {
+    return { status: "error", message: "Too many sign-in attempts. Try again in a few minutes." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) {
+    return {
+      status: "error",
+      message: error.status === 429
+        ? "Too many sign-in attempts. Try again in a few minutes."
+        : "Sign-in failed. Check your email and password and try again.",
+    };
+  }
+  redirect(next);
+}
+
 /** Email magic link. Same response whether or not the address has an account (no enumeration). */
 export async function sendSignInLink(_prev: LoginState, formData: FormData): Promise<LoginState> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();

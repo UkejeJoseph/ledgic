@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -36,7 +37,9 @@ def _mcp():  # type: ignore[no-untyped-def]
         return None, None
 
 
-def create_app(settings: Settings | None = None, *, start_background: bool = True) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, *, start_background: bool = True, request_driven: bool = False
+) -> FastAPI:
     settings = settings or get_settings()
     http_app, mcp_lifespan = _mcp()
 
@@ -48,7 +51,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             if mcp_lifespan is not None:
                 await stack.enter_async_context(mcp_lifespan())
             worker = scheduler = None
-            if start_background and settings.worker_enabled:
+            if settings.worker_enabled and (start_background or request_driven):
                 from app.orchestrator import Engine, Options
                 from app.orchestrator.worker import Worker
 
@@ -56,8 +59,9 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
                     options=Options(version=settings.orchestrator_version), byok_keys=app.state.byok_keys
                 )
                 worker = Worker(engine)
-                await worker.start()
                 app.state.worker = worker
+                if start_background:
+                    await worker.start()
             if start_background:
                 from app.scheduler import Scheduler
 
@@ -90,6 +94,7 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.settings = settings
+    app.state.request_driven_worker = request_driven
     app.state.byok_keys = {}
     app.state.worker = None
     app.state.scheduler = None
@@ -107,4 +112,5 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
     return app
 
 
-app = create_app()
+on_vercel = os.environ.get("VERCEL") == "1"
+app = create_app(start_background=not on_vercel, request_driven=on_vercel)
